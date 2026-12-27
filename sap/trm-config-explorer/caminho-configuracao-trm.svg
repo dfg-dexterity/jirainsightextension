@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 950 900" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .t{font-size:15px;font-weight:700;fill:#0f172a}
+      .s{font-size:12px;fill:#334155}
+      .e{font-size:12px;fill:#64748b;font-style:italic}
+      .l{font-size:11.5px;fill:#475569}
+      .band{font-size:12px;font-weight:700;letter-spacing:1.5px}
+      .ar{stroke:#475569;stroke-width:1.8;fill:none;marker-end:url(#a)}
+    </style>
+  </defs>
+  <rect width="950" height="900" fill="#ffffff"/>
+  <text x="30" y="32" font-size="19" font-weight="700" fill="#0f172a">Caminho da configuração — SAP TRM</text>
+
+  <rect x="30" y="50" width="890" height="285" rx="12" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="46" y="72" class="band" fill="#1d4ed8">OPERACIONAL — como o fluxo nasce</text>
+  <rect x="30" y="355" width="440" height="185" rx="12" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="46" y="377" class="band" fill="#b45309">POSIÇÃO — fluxos derivados</text>
+  <rect x="30" y="560" width="890" height="310" rx="12" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="46" y="582" class="band" fill="#15803d">CONTÁBIL</text>
+
+  <!-- operacional -->
+  <rect x="50" y="85" width="250" height="90" rx="8" fill="#fff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="66" y="112" class="t">Tipo de produto</text>
+  <text x="66" y="132" class="s">Categoria e parâmetros do produto</text>
+  <text x="66" y="158" class="e">ex.: CDB</text>
+
+  <rect x="350" y="85" width="250" height="90" rx="8" fill="#fff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="366" y="112" class="t">Tipo de transação</text>
+  <text x="366" y="132" class="s">Permitido por tipo de produto</text>
+  <text x="366" y="158" class="e">ex.: 100</text>
+
+  <rect x="650" y="85" width="250" height="90" rx="8" fill="#fff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="666" y="112" class="t">Tipo de movimento</text>
+  <text x="666" y="132" class="s">Permitido por tipo de transação</text>
+  <text x="666" y="158" class="e">ex.: 1100 aplicação</text>
+
+  <rect x="350" y="225" width="250" height="90" rx="8" fill="#fff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="366" y="252" class="t">Tipo de condição</text>
+  <text x="366" y="272" class="s">Juros, amortização etc.</text>
+  <text x="366" y="298" class="e">permitido por tipo de transação</text>
+
+  <rect x="650" y="225" width="250" height="90" rx="8" fill="#fff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="666" y="252" class="t">Atribuição da atualização</text>
+  <text x="666" y="272" class="s">movimento + direção (+/−) → atualização</text>
+  <text x="666" y="298" class="e">ex.: 1100 (+) → MM1100+</text>
+
+  <path class="ar" d="M300,130 H348"/>
+  <path class="ar" d="M600,115 H648"/>
+  <path class="ar" d="M475,175 V223"/>
+  <path class="ar" d="M600,270 H625 V150 H648"/>
+  <text x="520" y="205" class="l" text-anchor="end" style="display:none"/>
+  <text x="634" y="215" class="l" transform="rotate(-90 634 215)" text-anchor="middle">gera movtos.</text>
+  <path class="ar" d="M775,175 V223"/>
+  <path class="ar" d="M775,315 V383"/>
+
+  <!-- posição -->
+  <rect x="50" y="395" width="400" height="125" rx="8" fill="#fff" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="66" y="422" class="t">Procedimento de adm. de posição</text>
+  <text x="66" y="442" class="s">Atribuído por regra de derivação</text>
+  <text x="66" y="460" class="s">(área de avaliação, produto…)</text>
+  <rect x="66" y="474" width="100" height="30" rx="15" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="116" y="494" class="s" text-anchor="middle">Avaliação</text>
+  <rect x="176" y="474" width="110" height="30" rx="15" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="231" y="494" class="s" text-anchor="middle">Delimitação</text>
+  <rect x="296" y="474" width="140" height="30" rx="15" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="366" y="494" class="s" text-anchor="middle">Transf. de posição</text>
+
+  <!-- hub -->
+  <rect x="500" y="385" width="400" height="140" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2.5"/>
+  <text x="516" y="412" class="t">Tipo de atualização</text>
+  <text x="516" y="432" class="s">Ponto de encontro — agrupado por categoria:</text>
+  <rect x="516" y="444" width="180" height="30" rx="15" fill="#dbeafe" stroke="#3b82f6"/>
+  <text x="606" y="464" class="s" text-anchor="middle">Fluxos da transação</text>
+  <rect x="706" y="444" width="180" height="30" rx="15" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="796" y="464" class="s" text-anchor="middle">Delimitação</text>
+  <rect x="516" y="482" width="180" height="30" rx="15" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="606" y="502" class="s" text-anchor="middle">Avaliação</text>
+  <rect x="706" y="482" width="180" height="30" rx="15" fill="#fef3c7" stroke="#f59e0b"/>
+  <text x="796" y="502" class="s" text-anchor="middle">Transações contábeis derivadas</text>
+
+  <path class="ar" d="M450,457 H498"/>
+  <text x="474" y="448" class="l" text-anchor="middle">gera</text>
+
+  <!-- contábil -->
+  <path class="ar" d="M775,525 V593"/>
+  <text x="765" y="553" class="l" text-anchor="end">atribuição por empresa / área de avaliação</text>
+
+  <rect x="650" y="595" width="250" height="90" rx="8" fill="#fff" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="666" y="622" class="t">Esquema contábil</text>
+  <text x="666" y="642" class="s">Especificação de lançamento</text>
+  <text x="666" y="668" class="e">débito × crédito, chaves de lançto.</text>
+
+  <rect x="350" y="595" width="250" height="90" rx="8" fill="#fff" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="366" y="622" class="t">Símbolos de conta</text>
+  <text x="366" y="642" class="s">Um para o débito, um para o crédito</text>
+  <text x="366" y="668" class="e">ainda sem número de conta</text>
+
+  <rect x="50" y="595" width="250" height="90" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="2.5"/>
+  <text x="66" y="622" class="t">Conta do Razão</text>
+  <text x="66" y="642" class="s">símbolo + referência → conta</text>
+  <text x="66" y="668" class="e">fim do caminho</text>
+
+  <rect x="50" y="755" width="250" height="95" rx="8" fill="#fff" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="66" y="782" class="t">Referência de classif. contábil</text>
+  <text x="66" y="802" class="s">Regra de derivação — transação TPM32</text>
+  <text x="66" y="828" class="e">produto, empresa, área de avaliação…</text>
+
+  <path class="ar" d="M650,640 H602"/>
+  <path class="ar" d="M350,640 H302"/>
+  <path class="ar" d="M175,755 V687"/>
+  <text x="185" y="725" class="l">referência</text>
+</svg>
