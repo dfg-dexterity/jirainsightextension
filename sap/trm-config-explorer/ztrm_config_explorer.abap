@@ -62,9 +62,9 @@ TYPES: BEGIN OF ty_find,
 
 DATA: gv_gsart TYPE c LENGTH 3,
       gv_bukrs TYPE c LENGTH 4,
-      gv_varea TYPE c LENGTH 3,
-      gv_tit1  TYPE c LENGTH 60.
+      gv_varea TYPE c LENGTH 3.
 
+* gv_tit1 é declarado implicitamente pelo TITLE do bloco abaixo
 SELECTION-SCREEN BEGIN OF BLOCK b1 WITH FRAME TITLE gv_tit1.
 SELECT-OPTIONS: s_gsart FOR gv_gsart,
                 s_bukrs FOR gv_bukrs,
