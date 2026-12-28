@@ -17,6 +17,9 @@
 *&     customizing.
 *&   - Dentro de uma tabela: duplo clique numa linha desce para a
 *&     etapa seguinte, já filtrada pela linha escolhida.
+*&   - Modo "Ficha do tipo de produto": informe o tipo de produto e o
+*&     programa percorre as ligações e mostra numa lista só tudo o que
+*&     está ligado a ele; o que não foi alcançado aparece no fim.
 *&   - Etapa "Localizador de tabelas": lista as tabelas de customizing
 *&     do TRM existentes no sistema; duplo clique abre o conteúdo.
 *&
@@ -60,6 +63,17 @@ TYPES: BEGIN OF ty_find,
        END OF ty_find,
        ty_finds TYPE STANDARD TABLE OF ty_find WITH DEFAULT KEY.
 
+TYPES: BEGIN OF ty_ficha,
+         nivel   TYPE i,
+         etapa   TYPE c LENGTH 80,
+         tabname TYPE tabname,
+         chave   TYPE c LENGTH 120,
+         descr   TYPE c LENGTH 80,
+         dados   TYPE c LENGTH 255,
+         node    TYPE c LENGTH 4,
+       END OF ty_ficha,
+       ty_fichas TYPE STANDARD TABLE OF ty_ficha WITH DEFAULT KEY.
+
 DATA: gv_gsart TYPE c LENGTH 3,
       gv_bukrs TYPE c LENGTH 4,
       gv_varea TYPE c LENGTH 3.
@@ -72,6 +86,11 @@ SELECT-OPTIONS: s_gsart FOR gv_gsart,
 PARAMETERS: p_spras TYPE sy-langu DEFAULT sy-langu OBLIGATORY,
             p_max   TYPE i DEFAULT 5000.
 SELECTION-SCREEN END OF BLOCK b1.
+
+SELECTION-SCREEN BEGIN OF BLOCK b2 WITH FRAME TITLE gv_tit2.
+PARAMETERS: p_etapa RADIOBUTTON GROUP modo DEFAULT 'X',
+            p_ficha RADIOBUTTON GROUP modo.
+SELECTION-SCREEN END OF BLOCK b2.
 
 *----------------------------------------------------------------------*
 CLASS lcl_view DEFINITION DEFERRED.
@@ -128,13 +147,30 @@ CLASS lcl_app DEFINITION.
       fill_texts   IMPORTING iv_txttab TYPE tabname
                    CHANGING  ct_data   TYPE STANDARD TABLE,
       ask_table    RETURNING VALUE(rv_tab) TYPE tabname,
-      show_finder.
+      show_finder,
+      show_ficha,
+      walk         IMPORTING iv_node    TYPE csequence
+                             is_row     TYPE any
+                             iv_level   TYPE i
+                   CHANGING  ct_ficha   TYPE ty_fichas
+                             ct_skipped TYPE ty_nodes,
+      add_ficha_rows IMPORTING is_node  TYPE ty_node
+                               iv_where TYPE string
+                               iv_level TYPE i
+                     CHANGING  ct_ficha   TYPE ty_fichas
+                               ct_skipped TYPE ty_nodes,
+      link_where   IMPORTING is_link      TYPE ty_link
+                             iv_child_tab TYPE tabname
+                             is_row       TYPE any
+                   RETURNING VALUE(rv_where) TYPE string,
+      get_fields   IMPORTING iv_tab TYPE tabname
+                   RETURNING VALUE(rt_fields) TYPE ddfields.
 ENDCLASS.
 
 CLASS lcl_view DEFINITION.
   PUBLIC SECTION.
     DATA: mr_data  TYPE REF TO data,
-          mv_kind  TYPE c LENGTH 1,      " N = etapas, T = tabela, F = localizador
+          mv_kind  TYPE c LENGTH 1,      " N = etapas, T = tabela, F = localizador, P = ficha do produto
           mv_node  TYPE c LENGTH 4,
           mv_title TYPE lvc_title,
           mo_salv  TYPE REF TO cl_salv_table.
@@ -158,6 +194,10 @@ CLASS lcl_app IMPLEMENTATION.
     DATA lo_view TYPE REF TO lcl_view.
     build_catalog( ).
     resolve( ).
+    IF p_ficha = abap_true.
+      show_ficha( ).
+      RETURN.
+    ENDIF.
     CREATE OBJECT lo_view.
     GET REFERENCE OF gt_nodes INTO lo_view->mr_data.
     lo_view->mv_kind  = 'N'.
@@ -219,16 +259,16 @@ CLASS lcl_app IMPLEMENTATION.
 *   --- Contábil -----------------------------------------------------
     add_node( iv_id = 'ADAS' iv_etapa = '4.1' iv_faixa = 'Contábil'
               iv_descr = 'Atribuição tipo de atualização -> esquema contábil'
-              iv_nota  = 'Localizar a tabela (padrões TRLC*, TRAC*)' ).
+              iv_cands = 'TRACV_DFTRULE1' ).
     add_node( iv_id = 'ADPS' iv_etapa = '4.2' iv_faixa = 'Contábil'
               iv_descr = 'Esquemas contábeis (especificações de lançamento)'
-              iv_nota  = 'Localizar a tabela (padrões TRLC*, TRAC*)' ).
+              iv_cands = 'TRACV_POSTRULE' ).
     add_node( iv_id = 'ADSY' iv_etapa = '4.3' iv_faixa = 'Contábil'
               iv_descr = 'Símbolos de conta'
-              iv_nota  = 'Localizar a tabela (padrões TRLC*, TRAC*)' ).
+              iv_cands = 'TRAC_ACCSYMB' iv_txt = 'TRAC_ACCSYMBT,TRAC_ACCSYMB_T' ).
     add_node( iv_id = 'ADGL' iv_etapa = '4.4' iv_faixa = 'Contábil'
               iv_descr = 'Símbolo + referência -> conta do Razão'
-              iv_nota  = 'Localizar a tabela (padrões TRLC*, TRAC*)' ).
+              iv_cands = 'TRACV_ACCSYMREP' ).
     add_node( iv_id = 'AARE' iv_etapa = '4.5' iv_faixa = 'Contábil'
               iv_descr = 'Referências de classificação contábil'
               iv_nota  = 'Localizar a tabela (padrões TRLC*, TRAC*)' ).
@@ -264,11 +304,11 @@ CLASS lcl_app IMPLEMENTATION.
     add_link( iv_de = 'UPDT' iv_para = 'ADAS'
               iv_campos = 'DIS_FLOWTYPE' ).
     add_link( iv_de = 'ADAS' iv_para = 'ADPS'
-              iv_campos = 'POSTING_SPEC/POSTSPEC' ).
+              iv_campos = 'POSTING_RULE/POST_RULE/POSTRULE/POSTING_SPEC/POSTSPEC' ).
     add_link( iv_de = 'ADPS' iv_para = 'ADSY'
-              iv_campos = 'ACC_SYMBOL/SYMBOL' ).
+              iv_campos = 'ACC_SYMBOL/ACCSYMB/ACCSYMBOL/SYMBOL' ).
     add_link( iv_de = 'ADSY' iv_para = 'ADGL'
-              iv_campos = 'ACC_SYMBOL/SYMBOL' ).
+              iv_campos = 'ACC_SYMBOL/ACCSYMB/ACCSYMBOL/SYMBOL' ).
     add_link( iv_de = 'AARE' iv_para = 'ADGL'
               iv_campos = 'AA_REF/ACC_ASS_REF' ).
     add_link( iv_de = 'VARE' iv_para = 'PMPD'
@@ -339,7 +379,7 @@ CLASS lcl_app IMPLEMENTATION.
     SELECT SINGLE tabname FROM dd02l INTO lv_found
       WHERE tabname  = lv_tab
         AND as4local = 'A'
-        AND tabclass IN ('TRANSP', 'POOL', 'CLUSTER').
+        AND tabclass IN ('TRANSP', 'POOL', 'CLUSTER', 'VIEW').
     IF sy-subrc = 0.
       rv_ok = abap_true.
     ENDIF.
@@ -739,19 +779,10 @@ CLASS lcl_app IMPLEMENTATION.
     DATA: lt_links  TYPE ty_links,
           ls_link   TYPE ty_link,
           ls_child  TYPE ty_node,
-          ls_parent TYPE ty_node,
           lt_val    TYPE STANDARD TABLE OF char80,
           lv_val    TYPE char80,
           lv_choice TYPE sy-tabix,
-          lt_items  TYPE STANDARD TABLE OF string,
-          lv_item   TYPE string,
-          lt_syn    TYPE STANDARD TABLE OF string,
-          lv_syn    TYPE string,
-          lv_cfield TYPE fieldname,
-          lv_where  TYPE string,
-          lv_value  TYPE string,
-          lv_found  TYPE abap_bool.
-    FIELD-SYMBOLS <lv_pval> TYPE any.
+          lv_where  TYPE string.
 
     IF iv_node IS INITIAL.
       MESSAGE 'Esta lista não tem nível abaixo' TYPE 'S'.
@@ -800,34 +831,9 @@ CLASS lcl_app IMPLEMENTATION.
       MESSAGE 'A etapa de destino ainda não tem tabela: abra-a pela lista inicial' TYPE 'S' DISPLAY LIKE 'W'.
       RETURN.
     ENDIF.
-    READ TABLE gt_nodes INTO ls_parent WITH KEY id = iv_node.
-
-*   Filtro: campos da ligação que existem dos dois lados
-    SPLIT ls_link-campos AT ',' INTO TABLE lt_items.
-    LOOP AT lt_items INTO lv_item.
-      lv_cfield = pick_field( iv_tab = ls_child-tabname iv_synonyms = lv_item ).
-      IF lv_cfield IS INITIAL.
-        CONTINUE.
-      ENDIF.
-      SPLIT lv_item AT '/' INTO TABLE lt_syn.
-      lv_found = abap_false.
-      LOOP AT lt_syn INTO lv_syn.
-        CONDENSE lv_syn NO-GAPS.
-        ASSIGN COMPONENT lv_syn OF STRUCTURE is_row TO <lv_pval>.
-        IF sy-subrc = 0.
-          lv_found = abap_true.
-          EXIT.
-        ENDIF.
-      ENDLOOP.
-      IF lv_found = abap_false.
-        CONTINUE.
-      ENDIF.
-      lv_value = |{ <lv_pval> }|.
-      IF lv_where IS NOT INITIAL.
-        lv_where = lv_where && ` AND `.
-      ENDIF.
-      lv_where = lv_where && lv_cfield && ` = ` && cl_abap_dyn_prg=>quote( lv_value ).
-    ENDLOOP.
+    lv_where = link_where( is_link      = ls_link
+                           iv_child_tab = ls_child-tabname
+                           is_row       = is_row ).
 
     IF lv_where IS INITIAL.
       MESSAGE 'Sem campo em comum entre as etapas: destino exibido sem filtro' TYPE 'S' DISPLAY LIKE 'W'.
@@ -854,8 +860,8 @@ CLASS lcl_app IMPLEMENTATION.
 *   Só tabelas de customizing (classe de entrega C ou G)
     SELECT tabname FROM dd02l INTO TABLE lt_tabs
       WHERE as4local = 'A'
-        AND tabclass = 'TRANSP'
-        AND contflag IN ('C', 'G')
+        AND ( ( tabclass = 'TRANSP' AND contflag IN ('C', 'G') )
+           OR tabclass = 'VIEW' )
         AND ( tabname LIKE 'TRDC%' OR tabname LIKE 'TRLC%'
            OR tabname LIKE 'TRAC%' OR tabname LIKE 'TRGC%'
            OR tabname LIKE 'TRSC%' OR tabname LIKE 'TRTM%'
@@ -886,6 +892,252 @@ CLASS lcl_app IMPLEMENTATION.
     lo_view->mv_kind  = 'F'.
     lo_view->mv_title = 'Tabelas de customizing do TRM neste sistema'.
     lo_view->display( ).
+  ENDMETHOD.
+
+  METHOD get_fields.
+    DATA lo_struct TYPE REF TO cl_abap_structdescr.
+    TRY.
+        lo_struct ?= cl_abap_typedescr=>describe_by_name( iv_tab ).
+      CATCH cx_root.
+        RETURN.
+    ENDTRY.
+    lo_struct->get_ddic_field_list(
+      RECEIVING  p_field_list = rt_fields
+      EXCEPTIONS OTHERS       = 1 ).
+    IF sy-subrc <> 0.
+      CLEAR rt_fields.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD link_where.
+*   Monta o filtro da etapa de destino a partir da linha de origem.
+    DATA: lt_items  TYPE STANDARD TABLE OF string,
+          lv_item   TYPE string,
+          lt_syn    TYPE STANDARD TABLE OF string,
+          lv_syn    TYPE string,
+          lv_cfield TYPE fieldname,
+          lv_value  TYPE string,
+          lv_found  TYPE abap_bool,
+          lt_fields TYPE ddfields,
+          ls_field  TYPE dfies.
+    FIELD-SYMBOLS <lv_pval> TYPE any.
+
+*   1) Campos declarados na ligação, quando existem dos dois lados
+    SPLIT is_link-campos AT ',' INTO TABLE lt_items.
+    LOOP AT lt_items INTO lv_item.
+      lv_cfield = pick_field( iv_tab = iv_child_tab iv_synonyms = lv_item ).
+      IF lv_cfield IS INITIAL.
+        CONTINUE.
+      ENDIF.
+      SPLIT lv_item AT '/' INTO TABLE lt_syn.
+      lv_found = abap_false.
+      LOOP AT lt_syn INTO lv_syn.
+        CONDENSE lv_syn NO-GAPS.
+        ASSIGN COMPONENT lv_syn OF STRUCTURE is_row TO <lv_pval>.
+        IF sy-subrc = 0.
+          lv_found = abap_true.
+          EXIT.
+        ENDIF.
+      ENDLOOP.
+      IF lv_found = abap_false.
+        CONTINUE.
+      ENDIF.
+      lv_value = |{ <lv_pval> }|.
+      IF rv_where IS NOT INITIAL.
+        rv_where = rv_where && ` AND `.
+      ENDIF.
+      rv_where = rv_where && lv_cfield && ` = ` && cl_abap_dyn_prg=>quote( lv_value ).
+    ENDLOOP.
+    IF rv_where IS NOT INITIAL.
+      RETURN.
+    ENDIF.
+
+*   2) Sem campo declarado: campos-chave do destino com o mesmo nome
+*      na linha de origem
+    lt_fields = get_fields( iv_child_tab ).
+    LOOP AT lt_fields INTO ls_field WHERE keyflag = abap_true.
+      IF ls_field-datatype = 'CLNT'.
+        CONTINUE.
+      ENDIF.
+      ASSIGN COMPONENT ls_field-fieldname OF STRUCTURE is_row TO <lv_pval>.
+      IF sy-subrc <> 0.
+        CONTINUE.
+      ENDIF.
+      IF <lv_pval> IS INITIAL.
+        CONTINUE.
+      ENDIF.
+      lv_value = |{ <lv_pval> }|.
+      IF rv_where IS NOT INITIAL.
+        rv_where = rv_where && ` AND `.
+      ENDIF.
+      rv_where = rv_where && ls_field-fieldname && ` = ` && cl_abap_dyn_prg=>quote( lv_value ).
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD show_ficha.
+*   Tudo o que está ligado ao tipo de produto, numa lista só.
+    DATA: lo_view    TYPE REF TO lcl_view,
+          lr_data    TYPE REF TO data,
+          ls_node    TYPE ty_node,
+          ls_skip    TYPE ty_node,
+          ls_ficha   TYPE ty_ficha,
+          lt_skipped TYPE ty_nodes.
+    FIELD-SYMBOLS <lt_ficha> TYPE ty_fichas.
+
+    IF s_gsart[] IS INITIAL.
+      MESSAGE 'Informe o tipo de produto para a ficha' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+    READ TABLE gt_nodes INTO ls_node WITH KEY id = 'PROD'.
+    IF ls_node-tabname IS INITIAL.
+      MESSAGE 'Tabela de tipos de produto não encontrada' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+
+    CREATE DATA lr_data TYPE ty_fichas.
+    ASSIGN lr_data->* TO <lt_ficha>.
+
+    add_ficha_rows( EXPORTING is_node  = ls_node
+                              iv_where = ``
+                              iv_level = 0
+                    CHANGING  ct_ficha   = <lt_ficha>
+                              ct_skipped = lt_skipped ).
+
+    IF <lt_ficha> IS INITIAL.
+      MESSAGE 'Tipo de produto não encontrado' TYPE 'S' DISPLAY LIKE 'W'.
+      RETURN.
+    ENDIF.
+
+*   Etapas que a ficha não conseguiu alcançar
+    LOOP AT lt_skipped INTO ls_skip.
+      CLEAR ls_ficha.
+      ls_ficha-etapa   = ls_skip-descr.
+      ls_ficha-tabname = ls_skip-tabname.
+      ls_ficha-node    = ls_skip-id.
+      IF ls_skip-tabname IS INITIAL.
+        ls_ficha-dados = 'NÃO ALCANÇADA: etapa sem tabela identificada'.
+      ELSE.
+        ls_ficha-dados = 'NÃO ALCANÇADA: sem campo em comum com a etapa anterior'.
+      ENDIF.
+      APPEND ls_ficha TO <lt_ficha>.
+    ENDLOOP.
+
+    CREATE OBJECT lo_view.
+    lo_view->mr_data  = lr_data.
+    lo_view->mv_kind  = 'P'.
+    lo_view->mv_title = 'Ficha do tipo de produto - configuração ligada'.
+    lo_view->display( ).
+  ENDMETHOD.
+
+  METHOD add_ficha_rows.
+*   Lê as linhas de uma etapa, acrescenta à ficha e desce a partir de cada uma.
+    DATA: lr_data   TYPE REF TO data,
+          lt_fields TYPE ddfields,
+          ls_field  TYPE dfies,
+          ls_ficha  TYPE ty_ficha,
+          lv_chave  TYPE string,
+          lv_dados  TYPE string,
+          lv_next   TYPE i,
+          lv_cap    TYPE i.
+    FIELD-SYMBOLS: <lt_data> TYPE STANDARD TABLE,
+                   <ls_row>  TYPE any,
+                   <lv_val>  TYPE any.
+
+    lv_cap = p_max.
+    IF lv_cap <= 0.
+      lv_cap = 20000.
+    ENDIF.
+    IF lines( ct_ficha ) >= lv_cap.
+      RETURN.
+    ENDIF.
+    IF authorized( is_node-tabname ) = abap_false.
+      RETURN.
+    ENDIF.
+
+    read_table( EXPORTING iv_tab    = is_node-tabname
+                          iv_txttab = is_node-txttab
+                          iv_where  = iv_where
+                IMPORTING er_data   = lr_data ).
+    IF lr_data IS INITIAL.
+      RETURN.
+    ENDIF.
+    ASSIGN lr_data->* TO <lt_data>.
+    lt_fields = get_fields( is_node-tabname ).
+    lv_next   = iv_level + 1.
+
+    LOOP AT <lt_data> ASSIGNING <ls_row>.
+      IF lines( ct_ficha ) >= lv_cap.
+        EXIT.
+      ENDIF.
+      CLEAR: ls_ficha, lv_chave, lv_dados.
+      ls_ficha-nivel   = iv_level.
+      ls_ficha-etapa   = repeat( val = `. ` occ = iv_level ) && is_node-descr.
+      ls_ficha-tabname = is_node-tabname.
+      ls_ficha-node    = is_node-id.
+      LOOP AT lt_fields INTO ls_field.
+        IF ls_field-datatype = 'CLNT'.
+          CONTINUE.
+        ENDIF.
+        ASSIGN COMPONENT ls_field-fieldname OF STRUCTURE <ls_row> TO <lv_val>.
+        IF sy-subrc <> 0.
+          CONTINUE.
+        ENDIF.
+        IF ls_field-keyflag = abap_true.
+          lv_chave = lv_chave && |{ ls_field-fieldname }={ <lv_val> }  |.
+        ELSEIF <lv_val> IS NOT INITIAL.
+          lv_dados = lv_dados && |{ ls_field-fieldname }={ <lv_val> }  |.
+        ENDIF.
+      ENDLOOP.
+      ls_ficha-chave = lv_chave.
+      ls_ficha-dados = lv_dados.
+      ASSIGN COMPONENT gc_txtcol OF STRUCTURE <ls_row> TO <lv_val>.
+      IF sy-subrc = 0.
+        ls_ficha-descr = <lv_val>.
+      ENDIF.
+      APPEND ls_ficha TO ct_ficha.
+
+      walk( EXPORTING iv_node  = is_node-id
+                      is_row   = <ls_row>
+                      iv_level = lv_next
+            CHANGING  ct_ficha   = ct_ficha
+                      ct_skipped = ct_skipped ).
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD walk.
+    DATA: ls_link  TYPE ty_link,
+          ls_child TYPE ty_node,
+          lv_where TYPE string.
+
+    LOOP AT gt_links INTO ls_link WHERE de = iv_node.
+      READ TABLE gt_nodes INTO ls_child WITH KEY id = ls_link-para.
+      IF sy-subrc <> 0.
+        CONTINUE.
+      ENDIF.
+      IF ls_child-tabname IS INITIAL.
+        READ TABLE ct_skipped TRANSPORTING NO FIELDS WITH KEY id = ls_child-id.
+        IF sy-subrc <> 0.
+          APPEND ls_child TO ct_skipped.
+        ENDIF.
+        CONTINUE.
+      ENDIF.
+      lv_where = link_where( is_link      = ls_link
+                             iv_child_tab = ls_child-tabname
+                             is_row       = is_row ).
+      IF lv_where IS INITIAL.
+*       Sem filtro não desce: evitaria despejar a tabela inteira na ficha
+        READ TABLE ct_skipped TRANSPORTING NO FIELDS WITH KEY id = ls_child-id.
+        IF sy-subrc <> 0.
+          APPEND ls_child TO ct_skipped.
+        ENDIF.
+        CONTINUE.
+      ENDIF.
+      add_ficha_rows( EXPORTING is_node  = ls_child
+                                iv_where = lv_where
+                                iv_level = iv_level
+                      CHANGING  ct_ficha   = ct_ficha
+                                ct_skipped = ct_skipped ).
+    ENDLOOP.
   ENDMETHOD.
 
 ENDCLASS.
@@ -928,6 +1180,14 @@ CLASS lcl_view IMPLEMENTATION.
             set_col( iv_name = gc_txtcol  iv_text = 'Descrição' ).
           WHEN 'F'.
             set_col( iv_name = 'LINHAS'   iv_text = 'Entradas' ).
+          WHEN 'P'.
+            set_col( iv_name = 'NIVEL'    iv_text = 'Nível' ).
+            set_col( iv_name = 'ETAPA'    iv_text = 'Etapa da configuração' ).
+            set_col( iv_name = 'TABNAME'  iv_text = 'Tabela' ).
+            set_col( iv_name = 'CHAVE'    iv_text = 'Chave' ).
+            set_col( iv_name = 'DESCR'    iv_text = 'Descrição' ).
+            set_col( iv_name = 'DADOS'    iv_text = 'Demais campos preenchidos' ).
+            set_col( iv_name = 'NODE'     iv_text = 'ID' iv_hide = abap_true ).
         ENDCASE.
 
         SET HANDLER on_double_click FOR mo_salv->get_event( ).
@@ -988,7 +1248,8 @@ CLASS lcl_view IMPLEMENTATION.
     DATA lv_tab TYPE tabname.
     FIELD-SYMBOLS: <lt_data> TYPE STANDARD TABLE,
                    <ls_row>  TYPE any,
-                   <lv_tab>  TYPE any.
+                   <lv_tab>  TYPE any,
+                   <lv_node> TYPE any.
 
     IF row <= 0.
       RETURN.
@@ -1013,6 +1274,18 @@ CLASS lcl_view IMPLEMENTATION.
           lv_tab = <lv_tab>.
           lcl_app=>show_table( iv_tab = lv_tab ).
         ENDIF.
+      WHEN 'P'.
+*       Na ficha, duplo clique abre a tabela inteira daquela etapa
+        ASSIGN mr_data->* TO <lt_data>.
+        READ TABLE <lt_data> ASSIGNING <ls_row> INDEX row.
+        IF sy-subrc = 0.
+          ASSIGN COMPONENT 'TABNAME' OF STRUCTURE <ls_row> TO <lv_tab>.
+          lv_tab = <lv_tab>.
+          ASSIGN COMPONENT 'NODE' OF STRUCTURE <ls_row> TO <lv_node>.
+          IF lv_tab IS NOT INITIAL.
+            lcl_app=>show_table( iv_tab = lv_tab iv_node = <lv_node> ).
+          ENDIF.
+        ENDIF.
     ENDCASE.
   ENDMETHOD.
 
@@ -1026,6 +1299,9 @@ INITIALIZATION.
   %_s_varea_%_app_%-text = 'Área de avaliação'.
   %_p_spras_%_app_%-text = 'Idioma das descrições'.
   %_p_max_%_app_%-text   = 'Máximo de linhas por lista'.
+  gv_tit2 = 'Modo de exibição'.
+  %_p_etapa_%_app_%-text = 'Caminho por etapas (drill-down)'.
+  %_p_ficha_%_app_%-text = 'Ficha do tipo de produto (uma tela)'.
 
 START-OF-SELECTION.
   lcl_app=>run( ).
