@@ -17,6 +17,9 @@
 *&     customizing.
 *&   - Dentro de uma tabela: duplo clique numa linha desce para a
 *&     etapa seguinte, já filtrada pela linha escolhida.
+*&   - Modo "Relação por tipo de produto": uma linha por produto,
+*&     transação, condição, movimento, direção e esquema contábil, com
+*&     as contas a débito e a crédito e a situação de cada linha.
 *&   - Modo "Ficha do tipo de produto": informe o tipo de produto e o
 *&     programa percorre as ligações e mostra numa lista só tudo o que
 *&     está ligado a ele; o que não foi alcançado aparece no fim.
@@ -77,6 +80,36 @@ TYPES: BEGIN OF ty_ficha,
        END OF ty_ficha,
        ty_fichas TYPE STANDARD TABLE OF ty_ficha WITH DEFAULT KEY.
 
+TYPES: BEGIN OF ty_rel,
+         gsart        TYPE tzpa-gsart,
+         gsart_txt    TYPE tzpat-ltx,
+         sanlf        TYPE tzpa-sanlf,
+         sfhaart      TYPE at10-sfhaart,
+         sfhaart_txt  TYPE at10t-xtext,
+         skoart       TYPE c LENGTH 4,
+         skoart_txt   TYPE tzk0a-xkoartl,
+         sbewart      TYPE tzb0a-sbewart,
+         sbewart_txt  TYPE tzb0t-xbewart,
+         origem       TYPE c LENGTH 40,
+         direcao      TYPE c LENGTH 1,
+         dft          TYPE trdc_dflowtype-dis_flowtype,
+         dft_txt      TYPE trdc_dflowtype_t-dis_flowtypetext,
+         szart        TYPE trac_dftrule1-szart,
+         postrule     TYPE trac_postrule-posting_rule,
+         postrule_txt TYPE trac_postrule_t-post_rule_text,
+         blart        TYPE trac_postrule-document_type,
+         d_key        TYPE trac_postrule-d_posting_key,
+         d_sym        TYPE trac_postrule-d_acc_symbol,
+         d_sym_txt    TYPE trac_accsymb_t-acc_symbol_text,
+         d_contas     TYPE c LENGTH 255,
+         c_key        TYPE trac_postrule-c_posting_key,
+         c_sym        TYPE trac_postrule-c_acc_symbol,
+         c_sym_txt    TYPE trac_accsymb_t-acc_symbol_text,
+         c_contas     TYPE c LENGTH 255,
+         situacao     TYPE c LENGTH 50,
+       END OF ty_rel,
+       ty_rels TYPE STANDARD TABLE OF ty_rel WITH DEFAULT KEY.
+
 TYPES: BEGIN OF ty_f4,
          code TYPE char10,
          text TYPE text60,
@@ -100,9 +133,18 @@ PARAMETERS: p_spras TYPE sy-langu DEFAULT sy-langu OBLIGATORY,
 SELECTION-SCREEN END OF BLOCK b1.
 
 SELECTION-SCREEN BEGIN OF BLOCK b2 WITH FRAME TITLE gv_tit2.
-PARAMETERS: p_etapa RADIOBUTTON GROUP modo DEFAULT 'X',
+PARAMETERS: p_relac RADIOBUTTON GROUP modo DEFAULT 'X',
+            p_etapa RADIOBUTTON GROUP modo,
             p_ficha RADIOBUTTON GROUP modo.
 SELECTION-SCREEN END OF BLOCK b2.
+
+* Tabelas ainda não confirmadas no dicionário: informar o nome técnico.
+* Os campos são localizados pelo elemento de dados.
+SELECTION-SCREEN BEGIN OF BLOCK b3 WITH FRAME TITLE gv_tit3.
+PARAMETERS: p_tmovt TYPE tabname DEFAULT 'AT12',
+            p_tcont TYPE tabname DEFAULT 'AT11',
+            p_tassg TYPE tabname.
+SELECTION-SCREEN END OF BLOCK b3.
 
 *----------------------------------------------------------------------*
 CLASS lcl_view DEFINITION DEFERRED.
@@ -123,6 +165,10 @@ CLASS lcl_app DEFINITION.
                              iv_where  TYPE string OPTIONAL,
       drill        IMPORTING iv_node TYPE csequence
                              is_row  TYPE any,
+      table_exists IMPORTING iv_tab TYPE csequence
+                   RETURNING VALUE(rv_ok) TYPE abap_bool,
+      get_fields   IMPORTING iv_tab TYPE tabname
+                   RETURNING VALUE(rt_fields) TYPE ddfields,
       f4_show      IMPORTING iv_kind     TYPE csequence
                              iv_dynfield TYPE csequence,
       check_range  IMPORTING iv_kind  TYPE csequence
@@ -145,8 +191,6 @@ CLASS lcl_app DEFINITION.
       resolve,
       first_existing IMPORTING iv_cands TYPE csequence
                      RETURNING VALUE(rv_tab) TYPE tabname,
-      table_exists IMPORTING iv_tab TYPE csequence
-                   RETURNING VALUE(rv_ok) TYPE abap_bool,
       authorized   IMPORTING iv_tab TYPE csequence
                    RETURNING VALUE(rv_ok) TYPE abap_bool,
       count_rows   IMPORTING iv_tab TYPE csequence
@@ -182,15 +226,13 @@ CLASS lcl_app DEFINITION.
       link_where   IMPORTING is_link      TYPE ty_link
                              iv_child_tab TYPE tabname
                              is_row       TYPE any
-                   RETURNING VALUE(rv_where) TYPE string,
-      get_fields   IMPORTING iv_tab TYPE tabname
-                   RETURNING VALUE(rt_fields) TYPE ddfields.
+                   RETURNING VALUE(rv_where) TYPE string.
 ENDCLASS.
 
 CLASS lcl_view DEFINITION.
   PUBLIC SECTION.
     DATA: mr_data  TYPE REF TO data,
-          mv_kind  TYPE c LENGTH 1,      " N = etapas, T = tabela, F = localizador, P = ficha do produto
+          mv_kind  TYPE c LENGTH 1,      " N = etapas, T = tabela, F = localizador, P = ficha, R = relação
           mv_node  TYPE c LENGTH 4,
           mv_title TYPE lvc_title,
           mo_salv  TYPE REF TO cl_salv_table.
@@ -205,6 +247,65 @@ CLASS lcl_view DEFINITION.
                               iv_text    TYPE csequence
                               iv_hotspot TYPE abap_bool DEFAULT abap_false
                               iv_hide    TYPE abap_bool DEFAULT abap_false.
+ENDCLASS.
+
+*----------------------------------------------------------------------*
+* Relação por tipo de produto: uma linha por produto, transação,
+* condição, movimento, direção e esquema contábil, até as contas.
+CLASS lcl_rel DEFINITION.
+  PUBLIC SECTION.
+    CLASS-METHODS run.
+  PRIVATE SECTION.
+    TYPES: BEGIN OF ty_gen,
+             gsart   TYPE c LENGTH 10,
+             sfhaart TYPE c LENGTH 10,
+             rantyp  TYPE c LENGTH 2,
+             sbewart TYPE c LENGTH 10,
+             skoart  TYPE c LENGTH 10,
+             direc   TYPE c LENGTH 2,
+             dft     TYPE c LENGTH 20,
+           END OF ty_gen,
+           ty_gens TYPE STANDARD TABLE OF ty_gen WITH DEFAULT KEY.
+    CLASS-DATA: gt_movt  TYPE ty_gens,
+                gt_cont  TYPE ty_gens,
+                gt_assg  TYPE ty_gens,
+                gt_tzpat TYPE STANDARD TABLE OF tzpat,
+                gt_at10t TYPE STANDARD TABLE OF at10t,
+                gt_tzb0t TYPE STANDARD TABLE OF tzb0t,
+                gt_tzk01 TYPE STANDARD TABLE OF tzk01,
+                gt_tzk0a TYPE STANDARD TABLE OF tzk0a,
+                gt_dftt  TYPE STANDARD TABLE OF trdc_dflowtype_t,
+                gt_rule  TYPE STANDARD TABLE OF trac_dftrule1,
+                gt_post  TYPE STANDARD TABLE OF trac_postrule,
+                gt_postt TYPE STANDARD TABLE OF trac_postrule_t,
+                gt_symt  TYPE STANDARD TABLE OF trac_accsymb_t,
+                gt_rep   TYPE STANDARD TABLE OF tracc_accsymbrep,
+                gt_rel   TYPE ty_rels,
+                gv_noassg TYPE abap_bool.
+    CLASS-METHODS:
+      load_generic IMPORTING iv_tab  TYPE tabname
+                             iv_need TYPE csequence
+                   EXPORTING et_data TYPE ty_gens
+                             ev_ok   TYPE abap_bool,
+      find_field   IMPORTING it_fields TYPE ddfields
+                             iv_names  TYPE csequence
+                             iv_rolls  TYPE csequence
+                   RETURNING VALUE(rv_field) TYPE fieldname,
+      val          IMPORTING is_row   TYPE any
+                             iv_field TYPE fieldname
+                   RETURNING VALUE(rv_val) TYPE string,
+      emit_pair    IMPORTING is_row    TYPE ty_rel
+                             iv_rantyp TYPE tzpa-rantyp
+                             iv_prefix TYPE string
+                             iv_own    TYPE abap_bool,
+      emit_dft     IMPORTING is_row    TYPE ty_rel
+                             iv_prefix TYPE string
+                             iv_own    TYPE abap_bool,
+      accounts     IMPORTING iv_symbol TYPE csequence
+                             iv_prefix TYPE string
+                   RETURNING VALUE(rv_list) TYPE string,
+      has_own      IMPORTING iv_prefix TYPE string
+                   RETURNING VALUE(rv_ok) TYPE abap_bool.
 ENDCLASS.
 
 *----------------------------------------------------------------------*
@@ -233,22 +334,22 @@ CLASS lcl_app IMPLEMENTATION.
 *   --- Operacional -------------------------------------------------
     add_node( iv_id = 'PROD' iv_etapa = '1.1' iv_faixa = 'Operacional'
               iv_descr = 'Tipos de produto'
-              iv_cands = 'TZPA' iv_txt = 'TZPAB' ).
+              iv_cands = 'TZPA' iv_txt = 'TZPAT' ).
     add_node( iv_id = 'TRAN' iv_etapa = '1.2' iv_faixa = 'Operacional'
               iv_descr = 'Tipos de transação por produto'
               iv_cands = 'AT10' iv_txt = 'AT10T' ).
     add_node( iv_id = 'MOVT' iv_etapa = '1.3' iv_faixa = 'Operacional'
               iv_descr = 'Tipos de movimento por tipo de transação'
-              iv_cands = 'AT12' ).
+              iv_nota  = 'Informar a tabela (campo da tela de seleção)' ).
     add_node( iv_id = 'MOVI' iv_etapa = '1.4' iv_faixa = 'Operacional'
               iv_descr = 'Tipos de movimento (definição)'
-              iv_cands = 'AT11,TZB0A' iv_txt = 'AT11T,TZB0T' ).
+              iv_cands = 'TZB0A' iv_txt = 'TZB0T' ).
     add_node( iv_id = 'CONT' iv_etapa = '1.5' iv_faixa = 'Operacional'
               iv_descr = 'Tipos de condição por tipo de transação'
-              iv_cands = 'AT16' ).
+              iv_nota  = 'Informar a tabela (campo da tela de seleção)' ).
     add_node( iv_id = 'COND' iv_etapa = '1.6' iv_faixa = 'Operacional'
               iv_descr = 'Tipos de condição (definição)'
-              iv_cands = 'AT15,TZK01' iv_txt = 'AT15T,TZK0A' ).
+              iv_cands = 'TZK01' iv_txt = 'TZK0A' ).
 
 *   --- Tipo de atualização ------------------------------------------
     add_node( iv_id = 'ASSG' iv_etapa = '2.1' iv_faixa = 'Atualização'
@@ -279,19 +380,19 @@ CLASS lcl_app IMPLEMENTATION.
 *   --- Contábil -----------------------------------------------------
     add_node( iv_id = 'ADAS' iv_etapa = '4.1' iv_faixa = 'Contábil'
               iv_descr = 'Atribuição tipo de atualização -> esquema contábil'
-              iv_cands = 'TRACV_DFTRULE1' ).
+              iv_cands = 'TRAC_DFTRULE1' ).
     add_node( iv_id = 'ADPS' iv_etapa = '4.2' iv_faixa = 'Contábil'
               iv_descr = 'Esquemas contábeis (especificações de lançamento)'
-              iv_cands = 'TRACV_POSTRULE' ).
+              iv_cands = 'TRAC_POSTRULE' iv_txt = 'TRAC_POSTRULE_T' ).
     add_node( iv_id = 'ADSY' iv_etapa = '4.3' iv_faixa = 'Contábil'
               iv_descr = 'Símbolos de conta'
-              iv_cands = 'TRAC_ACCSYMB' iv_txt = 'TRAC_ACCSYMBT,TRAC_ACCSYMB_T' ).
+              iv_cands = 'TRAC_ACCSYMB' iv_txt = 'TRAC_ACCSYMB_T' ).
     add_node( iv_id = 'ADGL' iv_etapa = '4.4' iv_faixa = 'Contábil'
               iv_descr = 'Símbolo + referência -> conta do Razão'
-              iv_cands = 'TRACV_ACCSYMREP' ).
+              iv_cands = 'TRACC_ACCSYMBREP' ).
     add_node( iv_id = 'AARE' iv_etapa = '4.5' iv_faixa = 'Contábil'
               iv_descr = 'Referências de classificação contábil'
-              iv_nota  = 'Localizar a tabela (padrões TRLC*, TRAC*)' ).
+              iv_cands = 'TRACC_AA_REF' iv_txt = 'TRACC_AA_REF_T' ).
     add_node( iv_id = 'AARD' iv_etapa = '4.6' iv_faixa = 'Contábil'
               iv_descr = 'Derivação da referência de classificação contábil'
               iv_tcode = 'TPM32'
@@ -933,7 +1034,7 @@ CLASS lcl_app IMPLEMENTATION.
     CASE iv_kind.
       WHEN 'P'.
         lv_tab   = first_existing( 'TZPA' ).
-        lv_txt   = first_existing( 'TZPAB' ).
+        lv_txt   = first_existing( 'TZPAT' ).
         lv_field = pick_field( iv_tab = lv_tab iv_synonyms = 'GSART' ).
         lv_tfld  = gc_txtcol.
       WHEN 'B'.
@@ -942,9 +1043,8 @@ CLASS lcl_app IMPLEMENTATION.
         lv_tfld  = 'BUTXT'.
       WHEN 'V'.
         lv_tab   = first_existing( 'TRGC_VAL_AREA' ).
-        lv_txt   = first_existing( 'TRGC_VAL_AREA_T,TRGC_VAL_AREAT' ).
-        lv_field = pick_field( iv_tab = lv_tab iv_synonyms = 'VALUATION_AREA/VAL_AREA' ).
-        lv_tfld  = gc_txtcol.
+        lv_field = pick_field( iv_tab = lv_tab iv_synonyms = 'VALUATION_AREA' ).
+        lv_tfld  = 'VAL_AREA_NAME'.
     ENDCASE.
     IF lv_tab IS INITIAL OR lv_field IS INITIAL.
       RETURN.
@@ -1325,6 +1425,33 @@ CLASS lcl_view IMPLEMENTATION.
             set_col( iv_name = gc_txtcol  iv_text = 'Descrição' ).
           WHEN 'F'.
             set_col( iv_name = 'LINHAS'   iv_text = 'Entradas' ).
+          WHEN 'R'.
+            set_col( iv_name = 'GSART'        iv_text = 'Tp.produto' ).
+            set_col( iv_name = 'GSART_TXT'    iv_text = 'Denominação do produto' ).
+            set_col( iv_name = 'SANLF'        iv_text = 'Categoria de produto' ).
+            set_col( iv_name = 'SFHAART'      iv_text = 'Tipo de transação' ).
+            set_col( iv_name = 'SFHAART_TXT'  iv_text = 'Denominação da transação' ).
+            set_col( iv_name = 'SKOART'       iv_text = 'Tipo de condição' ).
+            set_col( iv_name = 'SKOART_TXT'   iv_text = 'Denominação da condição' ).
+            set_col( iv_name = 'SBEWART'      iv_text = 'Tipo de movimento' ).
+            set_col( iv_name = 'SBEWART_TXT'  iv_text = 'Denominação do movimento' ).
+            set_col( iv_name = 'ORIGEM'       iv_text = 'Origem do movimento' ).
+            set_col( iv_name = 'DIRECAO'      iv_text = 'Direção' ).
+            set_col( iv_name = 'DFT'          iv_text = 'Tipo de atualização' ).
+            set_col( iv_name = 'DFT_TXT'      iv_text = 'Descr. tipo de atualização' ).
+            set_col( iv_name = 'SZART'        iv_text = 'Operação pagamento' ).
+            set_col( iv_name = 'POSTRULE'     iv_text = 'Esquema contábil' ).
+            set_col( iv_name = 'POSTRULE_TXT' iv_text = 'Denominação do esquema' ).
+            set_col( iv_name = 'BLART'        iv_text = 'Tipo de documento' ).
+            set_col( iv_name = 'D_KEY'        iv_text = 'Chave débito' ).
+            set_col( iv_name = 'D_SYM'        iv_text = 'Símbolo débito' ).
+            set_col( iv_name = 'D_SYM_TXT'    iv_text = 'Denominação símbolo débito' ).
+            set_col( iv_name = 'D_CONTAS'     iv_text = 'Contas do Razão a débito' ).
+            set_col( iv_name = 'C_KEY'        iv_text = 'Chave crédito' ).
+            set_col( iv_name = 'C_SYM'        iv_text = 'Símbolo crédito' ).
+            set_col( iv_name = 'C_SYM_TXT'    iv_text = 'Denominação símbolo crédito' ).
+            set_col( iv_name = 'C_CONTAS'     iv_text = 'Contas do Razão a crédito' ).
+            set_col( iv_name = 'SITUACAO'     iv_text = 'Situação' ).
           WHEN 'P'.
             set_col( iv_name = 'NIVEL'    iv_text = 'Nível' ).
             set_col( iv_name = 'ETAPA'    iv_text = 'Etapa da configuração' ).
@@ -1447,6 +1574,457 @@ CLASS lcl_view IMPLEMENTATION.
 ENDCLASS.
 
 *----------------------------------------------------------------------*
+CLASS lcl_rel IMPLEMENTATION.
+
+  METHOD run.
+    TYPES: BEGIN OF ty_pair,
+             skoart  TYPE c LENGTH 4,
+             sbewart TYPE tzb0a-sbewart,
+             origem  TYPE c LENGTH 40,
+           END OF ty_pair.
+    DATA: lt_tzpa   TYPE STANDARD TABLE OF tzpa,
+          ls_tzpa   TYPE tzpa,
+          lt_at10   TYPE STANDARD TABLE OF at10,
+          ls_at10   TYPE at10,
+          ls_tzpat  TYPE tzpat,
+          ls_at10t  TYPE at10t,
+          ls_tzk01  TYPE tzk01,
+          lr_ktopl  TYPE RANGE OF t001-ktopl,
+          ls_ktopl  LIKE LINE OF lr_ktopl,
+          lv_ktopl  TYPE t001-ktopl,
+          ls_gen    TYPE ty_gen,
+          lt_cf     TYPE STANDARD TABLE OF ty_pair,
+          ls_cf     TYPE ty_pair,
+          lt_pairs  TYPE STANDARD TABLE OF ty_pair,
+          ls_pair   TYPE ty_pair,
+          ls_base   TYPE ty_rel,
+          ls_row    TYPE ty_rel,
+          lv_skoart TYPE tzk01-skoart,
+          lv_prefix TYPE string,
+          lv_own    TYPE abap_bool,
+          lv_found  TYPE abap_bool,
+          lv_ok     TYPE abap_bool,
+          lo_view   TYPE REF TO lcl_view.
+
+    CLEAR gt_rel.
+
+*   Tabelas informadas na tela (ainda não confirmadas no dicionário)
+    load_generic( EXPORTING iv_tab = p_tmovt iv_need = 'GSART,SFHAART,SBEWART'
+                  IMPORTING et_data = gt_movt ev_ok = lv_ok ).
+    IF lv_ok = abap_false.
+      MESSAGE 'Informe a tabela de movimentos por transação (produto, transação, movimento)' TYPE 'S' DISPLAY LIKE 'E'.
+      RETURN.
+    ENDIF.
+    load_generic( EXPORTING iv_tab = p_tassg iv_need = 'SBEWART,DFT'
+                  IMPORTING et_data = gt_assg ev_ok = lv_ok ).
+*   Sem essa tabela a relação para no tipo de movimento
+    gv_noassg = boolc( lv_ok = abap_false ).
+    IF p_tcont IS NOT INITIAL.
+      load_generic( EXPORTING iv_tab = p_tcont iv_need = 'GSART,SFHAART,SKOART'
+                    IMPORTING et_data = gt_cont ev_ok = lv_ok ).
+      IF lv_ok = abap_false.
+        MESSAGE 'Tabela de condições por transação não pôde ser lida' TYPE 'S' DISPLAY LIKE 'E'.
+        RETURN.
+      ENDIF.
+    ENDIF.
+
+*   Tabelas confirmadas
+    SELECT * FROM tzpa INTO TABLE lt_tzpa WHERE gsart IN s_gsart[].
+    IF lt_tzpa IS INITIAL.
+      MESSAGE 'Nenhum tipo de produto encontrado' TYPE 'S' DISPLAY LIKE 'W'.
+      RETURN.
+    ENDIF.
+    SORT lt_tzpa BY gsart.
+    SELECT * FROM at10 INTO TABLE lt_at10 WHERE sgsart IN s_gsart[].
+    SORT lt_at10 BY sgsart sfhaart.
+    SELECT * FROM tzpat INTO TABLE gt_tzpat WHERE spras = p_spras.
+    SELECT * FROM at10t INTO TABLE gt_at10t WHERE spras = p_spras AND sgsart IN s_gsart[].
+    SELECT * FROM tzb0t INTO TABLE gt_tzb0t WHERE sspras = p_spras.
+    SELECT * FROM tzk01 INTO TABLE gt_tzk01.
+    SELECT * FROM tzk0a INTO TABLE gt_tzk0a WHERE spras = p_spras.
+    SELECT * FROM trdc_dflowtype_t INTO TABLE gt_dftt WHERE spras = p_spras.
+    SELECT * FROM trac_dftrule1 INTO TABLE gt_rule.
+    SELECT * FROM trac_postrule INTO TABLE gt_post.
+    SELECT * FROM trac_postrule_t INTO TABLE gt_postt WHERE spras = p_spras.
+    SELECT * FROM trac_accsymb_t INTO TABLE gt_symt WHERE spras = p_spras.
+
+*   Contas: filtra pela área de avaliação e pelo plano de contas da empresa
+    IF s_bukrs[] IS NOT INITIAL.
+      SELECT ktopl FROM t001 INTO lv_ktopl WHERE bukrs IN s_bukrs[].
+        ls_ktopl-sign   = 'I'.
+        ls_ktopl-option = 'EQ'.
+        ls_ktopl-low    = lv_ktopl.
+        COLLECT ls_ktopl INTO lr_ktopl.
+      ENDSELECT.
+    ENDIF.
+    SELECT * FROM tracc_accsymbrep INTO TABLE gt_rep
+      WHERE valuation_area IN s_varea[]
+        AND chart_of_acc   IN lr_ktopl.
+
+    LOOP AT lt_tzpa INTO ls_tzpa.
+      CLEAR: ls_base, ls_tzpat.
+      ls_base-gsart = ls_tzpa-gsart.
+      ls_base-sanlf = ls_tzpa-sanlf.
+      READ TABLE gt_tzpat INTO ls_tzpat WITH KEY gsart = ls_tzpa-gsart.
+      ls_base-gsart_txt = ls_tzpat-ltx.
+
+      LOOP AT lt_at10 INTO ls_at10 WHERE sgsart = ls_tzpa-gsart.
+        CLEAR ls_at10t.
+        ls_base-sfhaart = ls_at10-sfhaart.
+        READ TABLE gt_at10t INTO ls_at10t WITH KEY sgsart = ls_at10-sgsart sfhaart = ls_at10-sfhaart.
+        ls_base-sfhaart_txt = ls_at10t-xtext.
+
+*       Contas próprias: classificação contábil que começa por produto + transação
+        lv_prefix = ls_tzpa-gsart && ls_at10-sfhaart.
+        lv_own    = has_own( lv_prefix ).
+
+*       Condições da transação e o movimento que cada uma gera
+        CLEAR: lt_cf, lt_pairs.
+        LOOP AT gt_cont INTO ls_gen WHERE gsart = ls_tzpa-gsart AND sfhaart = ls_at10-sfhaart.
+          CLEAR: ls_cf, ls_tzk01.
+          lv_skoart = ls_gen-skoart.
+          ls_cf-skoart = lv_skoart.
+          READ TABLE gt_tzk01 INTO ls_tzk01 WITH KEY rantyp = ls_tzpa-rantyp skoart = lv_skoart.
+          ls_cf-sbewart = ls_tzk01-sbewart1.
+          APPEND ls_cf TO lt_cf.
+        ENDLOOP.
+
+*       Movimentos atribuídos, com as condições que os geram
+        LOOP AT gt_movt INTO ls_gen WHERE gsart = ls_tzpa-gsart AND sfhaart = ls_at10-sfhaart.
+          lv_found = abap_false.
+          LOOP AT lt_cf INTO ls_cf WHERE sbewart = ls_gen-sbewart.
+            CLEAR ls_pair.
+            ls_pair-skoart  = ls_cf-skoart.
+            ls_pair-sbewart = ls_gen-sbewart.
+            ls_pair-origem  = 'Movimento e condição'.
+            APPEND ls_pair TO lt_pairs.
+            lv_found = abap_true.
+          ENDLOOP.
+          IF lv_found = abap_false.
+            CLEAR ls_pair.
+            ls_pair-sbewart = ls_gen-sbewart.
+            ls_pair-origem  = 'Movimento'.
+            APPEND ls_pair TO lt_pairs.
+          ENDIF.
+        ENDLOOP.
+
+*       Condições cujo movimento não está atribuído à transação
+        LOOP AT lt_cf INTO ls_cf.
+          CLEAR ls_pair.
+          ls_pair-skoart  = ls_cf-skoart.
+          ls_pair-sbewart = ls_cf-sbewart.
+          IF ls_cf-sbewart IS INITIAL.
+            ls_pair-origem = 'Condição'.
+            APPEND ls_pair TO lt_pairs.
+          ELSE.
+            READ TABLE gt_movt TRANSPORTING NO FIELDS
+              WITH KEY gsart = ls_tzpa-gsart sfhaart = ls_at10-sfhaart sbewart = ls_cf-sbewart.
+            IF sy-subrc <> 0.
+              ls_pair-origem = 'Condição (movimento não atribuído)'.
+              APPEND ls_pair TO lt_pairs.
+            ENDIF.
+          ENDIF.
+        ENDLOOP.
+
+        IF lt_pairs IS INITIAL.
+          ls_row = ls_base.
+          ls_row-origem   = 'Sem movimento nem condição'.
+          ls_row-situacao = 'Transação sem movimento'.
+          APPEND ls_row TO gt_rel.
+          CONTINUE.
+        ENDIF.
+
+        LOOP AT lt_pairs INTO ls_pair.
+          ls_row = ls_base.
+          ls_row-skoart  = ls_pair-skoart.
+          ls_row-sbewart = ls_pair-sbewart.
+          ls_row-origem  = ls_pair-origem.
+          emit_pair( is_row    = ls_row
+                     iv_rantyp = ls_tzpa-rantyp
+                     iv_prefix = lv_prefix
+                     iv_own    = lv_own ).
+        ENDLOOP.
+      ENDLOOP.
+    ENDLOOP.
+
+    IF gt_rel IS INITIAL.
+      MESSAGE 'Nenhuma linha gerada para a seleção' TYPE 'S' DISPLAY LIKE 'W'.
+      RETURN.
+    ENDIF.
+
+    CREATE OBJECT lo_view.
+    GET REFERENCE OF gt_rel INTO lo_view->mr_data.
+    lo_view->mv_kind  = 'R'.
+    lo_view->mv_title = 'Relação por tipo de produto'.
+    IF gv_noassg = abap_true.
+      MESSAGE 'Tabela movimento + direção -> atualização não informada: a relação para no movimento' TYPE 'S' DISPLAY LIKE 'W'.
+    ENDIF.
+    lo_view->display( ).
+  ENDMETHOD.
+
+  METHOD emit_pair.
+    DATA: ls_row    TYPE ty_rel,
+          ls_tzb0t  TYPE tzb0t,
+          ls_tzk0a  TYPE tzk0a,
+          ls_dftt   TYPE trdc_dflowtype_t,
+          ls_gen    TYPE ty_gen,
+          lv_skoart TYPE tzk01-skoart,
+          lv_count  TYPE i.
+
+    ls_row = is_row.
+    IF ls_row-skoart IS NOT INITIAL.
+      lv_skoart = ls_row-skoart.
+      READ TABLE gt_tzk0a INTO ls_tzk0a WITH KEY rantyp = iv_rantyp skoart = lv_skoart.
+      IF sy-subrc = 0.
+        ls_row-skoart_txt = ls_tzk0a-xkoartl.
+      ENDIF.
+    ENDIF.
+    IF ls_row-sbewart IS INITIAL.
+      ls_row-situacao = 'Condição sem movimento gerado'.
+      APPEND ls_row TO gt_rel.
+      RETURN.
+    ENDIF.
+    READ TABLE gt_tzb0t INTO ls_tzb0t WITH KEY rantyp = iv_rantyp sbewart = ls_row-sbewart.
+    IF sy-subrc = 0.
+      ls_row-sbewart_txt = ls_tzb0t-xbewart.
+    ENDIF.
+
+*   Movimento + direção -> tipo de atualização
+    LOOP AT gt_assg INTO ls_gen
+         WHERE sbewart = ls_row-sbewart
+           AND ( rantyp = iv_rantyp OR rantyp = space ).
+      lv_count = lv_count + 1.
+      CLEAR ls_dftt.
+      ls_row-direcao = ls_gen-direc.
+      ls_row-dft     = ls_gen-dft.
+      READ TABLE gt_dftt INTO ls_dftt WITH KEY dis_flowtype = ls_row-dft.
+      ls_row-dft_txt = ls_dftt-dis_flowtypetext.
+      emit_dft( is_row = ls_row iv_prefix = iv_prefix iv_own = iv_own ).
+    ENDLOOP.
+    IF gv_noassg = abap_true.
+      ls_row-situacao = 'Informar tabela movimento x atualização'.
+      APPEND ls_row TO gt_rel.
+    ELSEIF lv_count = 0.
+      ls_row-situacao = 'Movimento sem tipo de atualização'.
+      APPEND ls_row TO gt_rel.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD emit_dft.
+    DATA: ls_row   TYPE ty_rel,
+          ls_rule  TYPE trac_dftrule1,
+          ls_post  TYPE trac_postrule,
+          ls_postt TYPE trac_postrule_t,
+          ls_symt  TYPE trac_accsymb_t,
+          lv_count TYPE i.
+
+    LOOP AT gt_rule INTO ls_rule WHERE dis_flowtype = is_row-dft.
+      lv_count = lv_count + 1.
+      ls_row = is_row.
+      CLEAR: ls_post, ls_postt.
+      ls_row-szart    = ls_rule-szart.
+      ls_row-postrule = ls_rule-posting_rule.
+      READ TABLE gt_postt INTO ls_postt WITH KEY posting_rule = ls_rule-posting_rule.
+      ls_row-postrule_txt = ls_postt-post_rule_text.
+      READ TABLE gt_post INTO ls_post WITH KEY posting_rule = ls_rule-posting_rule.
+      IF sy-subrc <> 0.
+        ls_row-situacao = 'Esquema contábil não cadastrado'.
+        APPEND ls_row TO gt_rel.
+        CONTINUE.
+      ENDIF.
+      ls_row-blart = ls_post-document_type.
+      ls_row-d_key = ls_post-d_posting_key.
+      ls_row-d_sym = ls_post-d_acc_symbol.
+      ls_row-c_key = ls_post-c_posting_key.
+      ls_row-c_sym = ls_post-c_acc_symbol.
+      CLEAR ls_symt.
+      READ TABLE gt_symt INTO ls_symt WITH KEY acc_symbol = ls_post-d_acc_symbol.
+      ls_row-d_sym_txt = ls_symt-acc_symbol_text.
+      CLEAR ls_symt.
+      READ TABLE gt_symt INTO ls_symt WITH KEY acc_symbol = ls_post-c_acc_symbol.
+      ls_row-c_sym_txt = ls_symt-acc_symbol_text.
+      ls_row-d_contas = accounts( iv_symbol = ls_post-d_acc_symbol iv_prefix = iv_prefix ).
+      ls_row-c_contas = accounts( iv_symbol = ls_post-c_acc_symbol iv_prefix = iv_prefix ).
+
+      IF iv_own = abap_false.
+        ls_row-situacao = 'Transação sem conta do Razão'.
+      ELSEIF ls_row-d_contas IS INITIAL AND ls_row-c_contas IS INITIAL.
+        ls_row-situacao = 'Falta conta a débito e a crédito'.
+      ELSEIF ls_row-d_contas IS INITIAL.
+        ls_row-situacao = 'Falta conta a débito'.
+      ELSEIF ls_row-c_contas IS INITIAL.
+        ls_row-situacao = 'Falta conta a crédito'.
+      ELSE.
+        ls_row-situacao = 'Completa'.
+      ENDIF.
+      APPEND ls_row TO gt_rel.
+    ENDLOOP.
+
+    IF lv_count = 0.
+      ls_row = is_row.
+      ls_row-situacao = 'Atualização sem esquema contábil'.
+      APPEND ls_row TO gt_rel.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD accounts.
+*   Contas do símbolo: primeiro as da classificação contábil do produto
+*   (prefixo produto + transação); se não houver, as genéricas.
+    DATA: ls_rep     TYPE tracc_accsymbrep,
+          lt_acc     TYPE STANDARD TABLE OF tracc_accsymbrep-gl_account,
+          lv_acc     TYPE tracc_accsymbrep-gl_account,
+          lv_pattern TYPE string,
+          lv_generic TYPE abap_bool.
+
+    IF iv_symbol IS INITIAL.
+      RETURN.
+    ENDIF.
+    lv_pattern = iv_prefix && '*'.
+    LOOP AT gt_rep INTO ls_rep WHERE acc_symbol = iv_symbol AND aa_ref CP lv_pattern.
+      COLLECT ls_rep-gl_account INTO lt_acc.
+    ENDLOOP.
+    IF lt_acc IS INITIAL.
+      lv_generic = abap_true.
+      LOOP AT gt_rep INTO ls_rep WHERE acc_symbol = iv_symbol AND aa_ref = space.
+        COLLECT ls_rep-gl_account INTO lt_acc.
+      ENDLOOP.
+    ENDIF.
+    SORT lt_acc.
+    LOOP AT lt_acc INTO lv_acc.
+      IF rv_list IS NOT INITIAL.
+        rv_list = rv_list && `; `.
+      ENDIF.
+      rv_list = rv_list && lv_acc.
+    ENDLOOP.
+    IF lv_generic = abap_true AND rv_list IS NOT INITIAL.
+      rv_list = rv_list && ` (genérica)`.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD has_own.
+    DATA lv_pattern TYPE string.
+    lv_pattern = iv_prefix && '*'.
+    LOOP AT gt_rep TRANSPORTING NO FIELDS WHERE aa_ref CP lv_pattern.
+      rv_ok = abap_true.
+      RETURN.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD find_field.
+    DATA: ls_field TYPE dfies,
+          lv_names TYPE string,
+          lv_rolls TYPE string,
+          lv_token TYPE string.
+    lv_names = ',' && iv_names && ','.
+    lv_rolls = ',' && iv_rolls && ','.
+    LOOP AT it_fields INTO ls_field.
+      lv_token = ',' && ls_field-fieldname && ','.
+      IF lv_names CS lv_token.
+        rv_field = ls_field-fieldname.
+        RETURN.
+      ENDIF.
+      IF ls_field-rollname IS NOT INITIAL.
+        lv_token = ',' && ls_field-rollname && ','.
+        IF lv_rolls CS lv_token.
+          rv_field = ls_field-fieldname.
+          RETURN.
+        ENDIF.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD val.
+    FIELD-SYMBOLS <lv_val> TYPE any.
+    IF iv_field IS INITIAL.
+      RETURN.
+    ENDIF.
+    ASSIGN COMPONENT iv_field OF STRUCTURE is_row TO <lv_val>.
+    IF sy-subrc = 0.
+      rv_val = |{ <lv_val> }|.
+      CONDENSE rv_val.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD load_generic.
+*   Lê uma tabela cujo nome foi informado na tela e localiza os campos
+*   pelo nome ou pelo elemento de dados.
+    DATA: lt_fields  TYPE ddfields,
+          ls_field   TYPE dfies,
+          lr_data    TYPE REF TO data,
+          ls_gen     TYPE ty_gen,
+          lv_gsart   TYPE fieldname,
+          lv_sfhaart TYPE fieldname,
+          lv_rantyp  TYPE fieldname,
+          lv_sbewart TYPE fieldname,
+          lv_skoart  TYPE fieldname,
+          lv_direc   TYPE fieldname,
+          lv_dft     TYPE fieldname,
+          lv_need    TYPE string.
+    FIELD-SYMBOLS: <lt_data> TYPE STANDARD TABLE,
+                   <ls_row>  TYPE any.
+
+    CLEAR: et_data, ev_ok.
+    IF iv_tab IS INITIAL.
+      RETURN.
+    ENDIF.
+    IF lcl_app=>table_exists( iv_tab ) = abap_false.
+      RETURN.
+    ENDIF.
+    lt_fields = lcl_app=>get_fields( iv_tab ).
+
+    lv_gsart   = find_field( it_fields = lt_fields iv_names = 'GSART,SGSART,PRODUCT_TYPE' iv_rolls = 'VVSART,TB_SGSART' ).
+    lv_sfhaart = find_field( it_fields = lt_fields iv_names = 'SFHAART' iv_rolls = 'TB_SFHAART' ).
+    lv_rantyp  = find_field( it_fields = lt_fields iv_names = 'RANTYP' iv_rolls = 'RANTYP' ).
+    lv_sbewart = find_field( it_fields = lt_fields iv_names = 'SBEWART,SFHAZBA' iv_rolls = 'SBEWART,TB_SFHAZBA,VVSBEWART' ).
+    lv_skoart  = find_field( it_fields = lt_fields iv_names = 'SKOART' iv_rolls = 'SKOART,TB_SKOART' ).
+    lv_dft     = find_field( it_fields = lt_fields iv_names = 'DIS_FLOWTYPE' iv_rolls = 'TPM_DIS_FLOWTYPE' ).
+    lv_direc   = find_field( it_fields = lt_fields iv_names = 'SSIGN,DIRECTION,SDIRECTION,SIGN' iv_rolls = 'TB_SSIGN,TPM_DIRECTION,TB_DIRECTION' ).
+    IF lv_direc IS INITIAL.
+*     Direção não reconhecida pelo nome: campo-chave de 1 caractere que sobrou
+      LOOP AT lt_fields INTO ls_field WHERE keyflag = abap_true AND leng = 1.
+        IF ls_field-datatype = 'CLNT' OR ls_field-fieldname = lv_rantyp.
+          CONTINUE.
+        ENDIF.
+        lv_direc = ls_field-fieldname.
+        EXIT.
+      ENDLOOP.
+    ENDIF.
+
+*   Campos obrigatórios para este uso
+    lv_need = ',' && iv_need && ','.
+    IF ( lv_need CS ',GSART,'   AND lv_gsart   IS INITIAL ) OR
+       ( lv_need CS ',SFHAART,' AND lv_sfhaart IS INITIAL ) OR
+       ( lv_need CS ',SBEWART,' AND lv_sbewart IS INITIAL ) OR
+       ( lv_need CS ',SKOART,'  AND lv_skoart  IS INITIAL ) OR
+       ( lv_need CS ',DFT,'     AND lv_dft     IS INITIAL ).
+      RETURN.
+    ENDIF.
+
+    CREATE DATA lr_data TYPE STANDARD TABLE OF (iv_tab).
+    ASSIGN lr_data->* TO <lt_data>.
+    TRY.
+        SELECT * FROM (iv_tab) INTO TABLE <lt_data>.
+      CATCH cx_sy_dynamic_osql_error cx_sy_open_sql_db.
+        RETURN.
+    ENDTRY.
+
+    LOOP AT <lt_data> ASSIGNING <ls_row>.
+      CLEAR ls_gen.
+      ls_gen-gsart   = val( is_row = <ls_row> iv_field = lv_gsart ).
+      ls_gen-sfhaart = val( is_row = <ls_row> iv_field = lv_sfhaart ).
+      ls_gen-rantyp  = val( is_row = <ls_row> iv_field = lv_rantyp ).
+      ls_gen-sbewart = val( is_row = <ls_row> iv_field = lv_sbewart ).
+      ls_gen-skoart  = val( is_row = <ls_row> iv_field = lv_skoart ).
+      ls_gen-direc   = val( is_row = <ls_row> iv_field = lv_direc ).
+      ls_gen-dft     = val( is_row = <ls_row> iv_field = lv_dft ).
+      APPEND ls_gen TO et_data.
+    ENDLOOP.
+    ev_ok = abap_true.
+  ENDMETHOD.
+
+ENDCLASS.
+
+*----------------------------------------------------------------------*
 INITIALIZATION.
   gv_tit1 = 'Filtros (aplicados quando a tabela tem o campo)'.
   %_s_gsart_%_app_%-text = 'Tipo de produto'.
@@ -1455,7 +2033,12 @@ INITIALIZATION.
   %_p_spras_%_app_%-text = 'Idioma das descrições'.
   %_p_max_%_app_%-text   = 'Máximo de linhas por lista'.
   gv_tit2 = 'Modo de exibição'.
+  %_p_relac_%_app_%-text = 'Relação por tipo de produto'.
   %_p_etapa_%_app_%-text = 'Caminho por etapas (drill-down)'.
+  gv_tit3 = 'Tabelas da Relação ainda não confirmadas'.
+  %_p_tmovt_%_app_%-text = 'Movimentos por transação'.
+  %_p_tcont_%_app_%-text = 'Condições por transação'.
+  %_p_tassg_%_app_%-text = 'Movimento+direção -> atualiz.'.
   %_p_ficha_%_app_%-text = 'Ficha do tipo de produto (uma tela)'.
 
 AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_gsart-low.
@@ -1495,4 +2078,8 @@ AT SELECTION-SCREEN.
   ENDIF.
 
 START-OF-SELECTION.
-  lcl_app=>run( ).
+  IF p_relac = abap_true.
+    lcl_rel=>run( ).
+  ELSE.
+    lcl_app=>run( ).
+  ENDIF.
