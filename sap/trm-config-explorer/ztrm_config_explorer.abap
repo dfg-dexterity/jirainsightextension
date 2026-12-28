@@ -32,6 +32,9 @@
 REPORT ztrm_config_explorer.
 
 CONSTANTS gc_txtcol TYPE fieldname VALUE 'ZZ_DESCRICAO'.
+* Logo do cabeçalho: nome do objeto carregado na transação OAER
+* (classe PICTURES, tipo OT). Sem o objeto, o cabeçalho sai sem logo.
+CONSTANTS gc_logo TYPE c LENGTH 30 VALUE 'ZDEXTERITY_LOGO'.
 
 TYPES: BEGIN OF ty_node,
          etapa    TYPE c LENGTH 4,
@@ -74,6 +77,15 @@ TYPES: BEGIN OF ty_ficha,
        END OF ty_ficha,
        ty_fichas TYPE STANDARD TABLE OF ty_ficha WITH DEFAULT KEY.
 
+TYPES: BEGIN OF ty_f4,
+         code TYPE char10,
+         text TYPE text60,
+       END OF ty_f4,
+       ty_f4s TYPE STANDARD TABLE OF ty_f4 WITH DEFAULT KEY.
+
+DATA: gv_bad TYPE string,
+      gv_msg TYPE string.
+
 DATA: gv_gsart TYPE c LENGTH 3,
       gv_bukrs TYPE c LENGTH 4,
       gv_varea TYPE c LENGTH 3.
@@ -110,7 +122,12 @@ CLASS lcl_app DEFINITION.
                              iv_node   TYPE csequence OPTIONAL
                              iv_where  TYPE string OPTIONAL,
       drill        IMPORTING iv_node TYPE csequence
-                             is_row  TYPE any.
+                             is_row  TYPE any,
+      f4_show      IMPORTING iv_kind     TYPE csequence
+                             iv_dynfield TYPE csequence,
+      check_range  IMPORTING iv_kind  TYPE csequence
+                             it_range TYPE STANDARD TABLE
+                   RETURNING VALUE(rv_bad) TYPE string.
   PRIVATE SECTION.
     CLASS-METHODS:
       build_catalog,
@@ -143,7 +160,10 @@ CLASS lcl_app DEFINITION.
       read_table   IMPORTING iv_tab    TYPE tabname
                              iv_txttab TYPE tabname
                              iv_where  TYPE string
+                             iv_nofilter TYPE abap_bool DEFAULT abap_false
                    EXPORTING er_data   TYPE REF TO data,
+      f4_values    IMPORTING iv_kind TYPE csequence
+                   RETURNING VALUE(rt_values) TYPE ty_f4s,
       fill_texts   IMPORTING iv_txttab TYPE tabname
                    CHANGING  ct_data   TYPE STANDARD TABLE,
       ask_table    RETURNING VALUE(rv_tab) TYPE tabname,
@@ -476,6 +496,9 @@ CLASS lcl_app IMPLEMENTATION.
     lr_bukrs = s_bukrs[].
     lr_varea = s_varea[].
     lv_max   = p_max.
+    IF iv_nofilter = abap_true.
+      CLEAR: lr_gsart, lr_bukrs, lr_varea.
+    ENDIF.
 
 *   Tabela de saída = campos da tabela + coluna de descrição
     TRY.
@@ -894,6 +917,125 @@ CLASS lcl_app IMPLEMENTATION.
     lo_view->display( ).
   ENDMETHOD.
 
+  METHOD f4_values.
+*   Valores válidos para os filtros da tela: P = tipo de produto,
+*   B = empresa, V = área de avaliação.
+    DATA: lv_tab   TYPE tabname,
+          lv_txt   TYPE tabname,
+          lv_field TYPE fieldname,
+          lv_tfld  TYPE fieldname,
+          lr_data  TYPE REF TO data,
+          ls_value TYPE ty_f4.
+    FIELD-SYMBOLS: <lt_data> TYPE STANDARD TABLE,
+                   <ls_row>  TYPE any,
+                   <lv_val>  TYPE any.
+
+    CASE iv_kind.
+      WHEN 'P'.
+        lv_tab   = first_existing( 'TZPA' ).
+        lv_txt   = first_existing( 'TZPAB' ).
+        lv_field = pick_field( iv_tab = lv_tab iv_synonyms = 'GSART' ).
+        lv_tfld  = gc_txtcol.
+      WHEN 'B'.
+        lv_tab   = first_existing( 'T001' ).
+        lv_field = 'BUKRS'.
+        lv_tfld  = 'BUTXT'.
+      WHEN 'V'.
+        lv_tab   = first_existing( 'TRGC_VAL_AREA' ).
+        lv_txt   = first_existing( 'TRGC_VAL_AREA_T,TRGC_VAL_AREAT' ).
+        lv_field = pick_field( iv_tab = lv_tab iv_synonyms = 'VALUATION_AREA/VAL_AREA' ).
+        lv_tfld  = gc_txtcol.
+    ENDCASE.
+    IF lv_tab IS INITIAL OR lv_field IS INITIAL.
+      RETURN.
+    ENDIF.
+
+    read_table( EXPORTING iv_tab      = lv_tab
+                          iv_txttab   = lv_txt
+                          iv_where    = ``
+                          iv_nofilter = abap_true
+                IMPORTING er_data     = lr_data ).
+    IF lr_data IS INITIAL.
+      RETURN.
+    ENDIF.
+    ASSIGN lr_data->* TO <lt_data>.
+    LOOP AT <lt_data> ASSIGNING <ls_row>.
+      CLEAR ls_value.
+      ASSIGN COMPONENT lv_field OF STRUCTURE <ls_row> TO <lv_val>.
+      IF sy-subrc <> 0.
+        CONTINUE.
+      ENDIF.
+      ls_value-code = <lv_val>.
+      ASSIGN COMPONENT lv_tfld OF STRUCTURE <ls_row> TO <lv_val>.
+      IF sy-subrc = 0.
+        ls_value-text = <lv_val>.
+      ENDIF.
+      APPEND ls_value TO rt_values.
+    ENDLOOP.
+    SORT rt_values BY code.
+    DELETE ADJACENT DUPLICATES FROM rt_values COMPARING code.
+  ENDMETHOD.
+
+  METHOD f4_show.
+    DATA: lt_values TYPE ty_f4s,
+          lt_return TYPE STANDARD TABLE OF ddshretval,
+          lv_field  TYPE help_info-dynprofld.
+
+    lt_values = f4_values( iv_kind ).
+    IF lt_values IS INITIAL.
+      MESSAGE 'Sem valores para a ajuda de busca neste sistema' TYPE 'S' DISPLAY LIKE 'W'.
+      RETURN.
+    ENDIF.
+    lv_field = iv_dynfield.
+    CALL FUNCTION 'F4IF_INT_TABLE_VALUE_REQUEST'
+      EXPORTING
+        retfield        = 'CODE'
+        dynpprog        = sy-repid
+        dynpnr          = sy-dynnr
+        dynprofield     = lv_field
+        value_org       = 'S'
+      TABLES
+        value_tab       = lt_values
+        return_tab      = lt_return
+      EXCEPTIONS
+        parameter_error = 1
+        no_values_found = 2
+        OTHERS          = 3.
+    IF sy-subrc <> 0.
+      MESSAGE 'Não foi possível abrir a ajuda de busca' TYPE 'S' DISPLAY LIKE 'W'.
+    ENDIF.
+  ENDMETHOD.
+
+  METHOD check_range.
+*   Devolve o primeiro valor individual (EQ) que não existe no sistema.
+    DATA: lt_values TYPE ty_f4s,
+          lv_code   TYPE char10.
+    FIELD-SYMBOLS: <ls_range>  TYPE any,
+                   <lv_option> TYPE any,
+                   <lv_low>    TYPE any.
+
+    IF it_range IS INITIAL.
+      RETURN.
+    ENDIF.
+    lt_values = f4_values( iv_kind ).
+    IF lt_values IS INITIAL.
+      RETURN.                        " sem lista de valores não há como validar
+    ENDIF.
+    LOOP AT it_range ASSIGNING <ls_range>.
+      ASSIGN COMPONENT 'OPTION' OF STRUCTURE <ls_range> TO <lv_option>.
+      ASSIGN COMPONENT 'LOW'    OF STRUCTURE <ls_range> TO <lv_low>.
+      IF <lv_option> <> 'EQ'.
+        CONTINUE.
+      ENDIF.
+      lv_code = <lv_low>.
+      READ TABLE lt_values TRANSPORTING NO FIELDS WITH KEY code = lv_code.
+      IF sy-subrc <> 0.
+        rv_bad = lv_code.
+        RETURN.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
   METHOD get_fields.
     DATA lo_struct TYPE REF TO cl_abap_structdescr.
     TRY.
@@ -1147,7 +1289,10 @@ CLASS lcl_view IMPLEMENTATION.
 
   METHOD display.
     DATA: lx_salv TYPE REF TO cx_salv_error,
-          lv_msg  TYPE string.
+          lv_msg  TYPE string,
+          lo_grid TYPE REF TO cl_salv_form_layout_grid,
+          lo_logo TYPE REF TO cl_salv_form_layout_logo,
+          lv_info TYPE string.
     FIELD-SYMBOLS <lt_data> TYPE STANDARD TABLE.
 
     ASSIGN mr_data->* TO <lt_data>.
@@ -1189,6 +1334,16 @@ CLASS lcl_view IMPLEMENTATION.
             set_col( iv_name = 'DADOS'    iv_text = 'Demais campos preenchidos' ).
             set_col( iv_name = 'NODE'     iv_text = 'ID' iv_hide = abap_true ).
         ENDCASE.
+
+*       Cabeçalho: título, sistema e logo à direita
+        lv_info = |Dexterity - Explorador da configuração do TRM - { sy-sysid }/{ sy-mandt } - { sy-datum DATE = USER }|.
+        CREATE OBJECT lo_grid.
+        lo_grid->create_header_information( row = 1 column = 1 text = mv_title ).
+        lo_grid->create_text( row = 2 column = 1 text = lv_info ).
+        CREATE OBJECT lo_logo.
+        lo_logo->set_left_content( lo_grid ).
+        lo_logo->set_right_logo( gc_logo ).
+        mo_salv->set_top_of_list( lo_logo ).
 
         SET HANDLER on_double_click FOR mo_salv->get_event( ).
         SET HANDLER on_link_click   FOR mo_salv->get_event( ).
@@ -1302,6 +1457,42 @@ INITIALIZATION.
   gv_tit2 = 'Modo de exibição'.
   %_p_etapa_%_app_%-text = 'Caminho por etapas (drill-down)'.
   %_p_ficha_%_app_%-text = 'Ficha do tipo de produto (uma tela)'.
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_gsart-low.
+  lcl_app=>f4_show( iv_kind = 'P' iv_dynfield = 'S_GSART-LOW' ).
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_gsart-high.
+  lcl_app=>f4_show( iv_kind = 'P' iv_dynfield = 'S_GSART-HIGH' ).
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_bukrs-low.
+  lcl_app=>f4_show( iv_kind = 'B' iv_dynfield = 'S_BUKRS-LOW' ).
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_bukrs-high.
+  lcl_app=>f4_show( iv_kind = 'B' iv_dynfield = 'S_BUKRS-HIGH' ).
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_varea-low.
+  lcl_app=>f4_show( iv_kind = 'V' iv_dynfield = 'S_VAREA-LOW' ).
+
+AT SELECTION-SCREEN ON VALUE-REQUEST FOR s_varea-high.
+  lcl_app=>f4_show( iv_kind = 'V' iv_dynfield = 'S_VAREA-HIGH' ).
+
+AT SELECTION-SCREEN.
+* Só aceita valores que existem no sistema
+  gv_bad = lcl_app=>check_range( iv_kind = 'P' it_range = s_gsart[] ).
+  IF gv_bad IS NOT INITIAL.
+    gv_msg = |Tipo de produto { gv_bad } não existe neste sistema|.
+    MESSAGE gv_msg TYPE 'E'.
+  ENDIF.
+  gv_bad = lcl_app=>check_range( iv_kind = 'B' it_range = s_bukrs[] ).
+  IF gv_bad IS NOT INITIAL.
+    gv_msg = |Empresa { gv_bad } não existe neste sistema|.
+    MESSAGE gv_msg TYPE 'E'.
+  ENDIF.
+  gv_bad = lcl_app=>check_range( iv_kind = 'V' it_range = s_varea[] ).
+  IF gv_bad IS NOT INITIAL.
+    gv_msg = |Área de avaliação { gv_bad } não existe neste sistema|.
+    MESSAGE gv_msg TYPE 'E'.
+  ENDIF.
 
 START-OF-SELECTION.
   lcl_app=>run( ).
