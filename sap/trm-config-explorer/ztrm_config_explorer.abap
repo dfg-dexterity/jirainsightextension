@@ -37,7 +37,7 @@ REPORT ztrm_config_explorer.
 CONSTANTS gc_txtcol TYPE fieldname VALUE 'ZZ_DESCRICAO'.
 * Logo do cabeçalho: nome do objeto carregado na transação OAER
 * (classe PICTURES, tipo OT). Sem o objeto, o cabeçalho sai sem logo.
-CONSTANTS gc_logo TYPE c LENGTH 30 VALUE 'ZDEXTERITY_LOGO'.
+CONSTANTS gc_logo TYPE bds_typeid VALUE 'ZDEXTERITY_LOGO'.
 
 TYPES: BEGIN OF ty_node,
          etapa    TYPE c LENGTH 4,
